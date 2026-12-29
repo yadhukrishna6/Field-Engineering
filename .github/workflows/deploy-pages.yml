@@ -32,7 +32,7 @@ jobs:
         run: flutter pub get
 
       - name: Build web PWA for GitHub Pages
-        run: flutter build web --release --base-href "/Field-Engineering/"
+        run: flutter build web --release --base-href "/Field-Engineering/" --dart-define=API_BASE_URL=https://field-engineering-backend.onrender.com/api/v1
 
       - name: Prepare SPA fallback and .nojekyll
         run: |
