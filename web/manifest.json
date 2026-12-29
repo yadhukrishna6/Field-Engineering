@@ -1,12 +1,12 @@
 {
-    "name": "field_engineering",
-    "short_name": "field_engineering",
+    "name": "FieldDraw",
+    "short_name": "FieldDraw",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#F6EDE0",
+    "theme_color": "#B85A32",
+    "description": "Offline-first field engineering drawing markup and redline tool.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {
