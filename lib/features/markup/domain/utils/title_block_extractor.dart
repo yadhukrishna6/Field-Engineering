@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import '../models/drawing_text_token.dart';
 
 class TitleBlockResult {
@@ -30,9 +31,10 @@ class TitleBlockExtractor {
   }) async {
     try {
       String rawText = '';
-      if (bytes != null && bytes.isNotEmpty) {
+      // Avoid decoding multi-megabyte binary images as UTF-8 on mobile browsers.
+      if (isPdf && bytes != null && bytes.isNotEmpty) {
         rawText = utf8.decode(bytes, allowMalformed: true);
-      } else if (filePath.isNotEmpty && File(filePath).existsSync()) {
+      } else if (!kIsWeb && isPdf && filePath.isNotEmpty && File(filePath).existsSync()) {
         final fBytes = await File(filePath).readAsBytes();
         rawText = utf8.decode(fBytes, allowMalformed: true);
       }

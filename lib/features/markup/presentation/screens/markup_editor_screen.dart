@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
@@ -2065,7 +2066,12 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
               return await File(path).readAsBytes();
             } catch (_) {}
           }
-          if (drawing.fileUrl != null && drawing.fileUrl!.isNotEmpty) {
+          if (drawing.fileUrl != null && drawing.fileUrl!.startsWith('data:')) {
+            try {
+              final b64 = drawing.fileUrl!.split(',').last;
+              return base64Decode(b64);
+            } catch (_) {}
+          } else if (drawing.fileUrl != null && drawing.fileUrl!.isNotEmpty) {
             try {
               final url = ApiEndpoints.resolveUrl(drawing.fileUrl!);
               final res = await http.get(
@@ -2105,6 +2111,15 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
           fit: BoxFit.contain,
           errorBuilder: (_, __, ___) => _buildFallbackDrawing(drawing),
         );
+      } else if (drawing.fileUrl != null && drawing.fileUrl!.startsWith('data:')) {
+        try {
+          final bytes = base64Decode(drawing.fileUrl!.split(',').last);
+          return Image.memory(
+            bytes,
+            fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => _buildFallbackDrawing(drawing),
+          );
+        } catch (_) {}
       } else if (drawing.fileUrl != null && drawing.fileUrl!.isNotEmpty) {
         final url = ApiEndpoints.resolveUrl(drawing.fileUrl!);
         return Image.network(

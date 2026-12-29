@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -160,6 +161,28 @@ class DrawingsListController extends StateNotifier<DrawingsListState> {
         }
       } catch (e) {
         debugPrint('[DrawingsListController] Remote drawing upload error: $e');
+      }
+    }
+
+    // 1.5 Offline-first Web/iOS fallback: if remote upload failed (e.g. backend down/sleeping)
+    //     or no server URL was returned, preserve uploaded bytes locally as a data URI
+    //     so the actual image/PDF opens and persists in browser SQLite.
+    if ((remoteFileUrl == null || remoteFileUrl.isEmpty) &&
+        fileBytes != null &&
+        fileBytes.isNotEmpty &&
+        (kIsWeb || localPath.isEmpty)) {
+      final lowerName = name.toLowerCase();
+      String mime = 'image/jpeg';
+      if (fileType.toUpperCase() == 'PDF' || lowerName.endsWith('.pdf')) {
+        mime = 'application/pdf';
+      } else if (lowerName.endsWith('.png')) {
+        mime = 'image/png';
+      } else if (lowerName.endsWith('.webp')) {
+        mime = 'image/webp';
+      }
+      // Guard against huge files overflowing IndexedDB/JSON rows (~6MB raw limit)
+      if (fileBytes.length <= 6 * 1024 * 1024) {
+        remoteFileUrl = 'data:$mime;base64,${base64Encode(fileBytes)}';
       }
     }
 

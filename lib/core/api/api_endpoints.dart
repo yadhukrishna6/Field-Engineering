@@ -24,7 +24,7 @@ class ApiEndpoints {
 
   /// Resolves relative URLs to the backend host origin
   static String resolveUrl(String path) {
-    if (path.startsWith('http')) return path;
+    if (path.startsWith('http') || path.startsWith('data:')) return path;
     final uri = Uri.parse(baseUrl);
     final origin = '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}';
     final cleanPath = path.startsWith('/') ? path : '/$path';

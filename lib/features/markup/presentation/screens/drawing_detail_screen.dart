@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -316,6 +317,11 @@ class _DrawingDetailScreenState extends ConsumerState<DrawingDetailScreen> {
         build: (format) async {
           if (!kIsWeb && fileExists) {
             return await File(path).readAsBytes();
+          } else if (drawing.fileUrl != null && drawing.fileUrl!.startsWith('data:')) {
+            try {
+              final b64 = drawing.fileUrl!.split(',').last;
+              return base64Decode(b64);
+            } catch (_) {}
           } else if (drawing.fileUrl != null && drawing.fileUrl!.isNotEmpty) {
             try {
               final url = ApiEndpoints.resolveUrl(drawing.fileUrl!);
@@ -342,6 +348,18 @@ class _DrawingDetailScreenState extends ConsumerState<DrawingDetailScreen> {
     } else {
       if (!kIsWeb && path.isNotEmpty && File(path).existsSync()) {
         return Image.file(File(path), fit: BoxFit.contain);
+      } else if (drawing.fileUrl != null && drawing.fileUrl!.startsWith('data:')) {
+        try {
+          final bytes = base64Decode(drawing.fileUrl!.split(',').last);
+          return Image.memory(
+            bytes,
+            fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => Image.asset(
+              'assets/sample_drawings/isometric_blueprint.jpg',
+              fit: BoxFit.contain,
+            ),
+          );
+        } catch (_) {}
       } else if (drawing.fileUrl != null && drawing.fileUrl!.isNotEmpty) {
         final url = ApiEndpoints.resolveUrl(drawing.fileUrl!);
         return Image.network(
@@ -360,12 +378,11 @@ class _DrawingDetailScreenState extends ConsumerState<DrawingDetailScreen> {
             fit: BoxFit.contain,
           ),
         );
-      } else {
-        return Image.asset(
-          'assets/sample_drawings/isometric_blueprint.jpg',
-          fit: BoxFit.contain,
-        );
       }
+      return Image.asset(
+        'assets/sample_drawings/isometric_blueprint.jpg',
+        fit: BoxFit.contain,
+      );
     }
   }
 }

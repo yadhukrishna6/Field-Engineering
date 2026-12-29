@@ -1,5 +1,5 @@
-import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../domain/models/drawing_text_token.dart';
@@ -78,44 +78,66 @@ class _UploadDrawingSheetState extends State<UploadDrawingSheet> {
     super.dispose();
   }
 
-  Future<void> _pickFile(BuildContext context) async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg'],
-      withData: true,
-    );
-
-    if (result != null && result.files.isNotEmpty) {
-      final file = result.files.first;
-      final path = file.path ?? '';
-      final name = file.name;
-      final isPdf = name.toLowerCase().endsWith('.pdf');
-
-      setState(() {
-        _isAnalyzing = true;
-        _selectedPath = path;
-        _selectedName = name;
-        _selectedBytes = file.bytes;
-        _fileType = isPdf ? 'PDF' : 'IMAGE';
-      });
-
-      // Title-Block reading (Never blocks upload on error)
-      final tb = await TitleBlockExtractor.extractTitleBlock(
-        filePath: path,
-        fileName: name,
-        isPdf: isPdf,
-        bytes: file.bytes,
+  Future<void> _pickFile(BuildContext context, {bool imagesOnly = false}) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: imagesOnly ? FileType.image : FileType.custom,
+        allowedExtensions: imagesOnly ? null : ['pdf', 'png', 'jpg', 'jpeg', 'webp'],
+        withData: true,
       );
 
-      setState(() {
-        _isAnalyzing = false;
-        _jobCtrl.text = tb.jobNumber;
-        _dwgCtrl.text = tb.drawingNumber;
-        _revCtrl.text = tb.revision;
-        _projectCtrl.text = tb.projectName;
-        _titleCtrl.text = tb.title;
-        _extractedTokens = tb.tokens;
-      });
+      if (result != null && result.files.isNotEmpty) {
+        final file = result.files.first;
+        // On Flutter Web, accessing file.path throws UnsupportedError instead of returning null.
+        String path = '';
+        if (!kIsWeb) {
+          try {
+            path = file.path ?? '';
+          } catch (_) {
+            path = '';
+          }
+        }
+        final name = file.name;
+        final lower = name.toLowerCase();
+        final isPdf = !imagesOnly && lower.endsWith('.pdf');
+
+        setState(() {
+          _isAnalyzing = true;
+          _selectedPath = path;
+          _selectedName = name;
+          _selectedBytes = file.bytes;
+          _fileType = isPdf ? 'PDF' : 'IMAGE';
+        });
+
+        // Title-Block reading (Never blocks upload on error)
+        final tb = await TitleBlockExtractor.extractTitleBlock(
+          filePath: path,
+          fileName: name,
+          isPdf: isPdf,
+          bytes: file.bytes,
+        );
+
+        if (!mounted) return;
+        setState(() {
+          _isAnalyzing = false;
+          _jobCtrl.text = tb.jobNumber;
+          _dwgCtrl.text = tb.drawingNumber;
+          _revCtrl.text = tb.revision;
+          _projectCtrl.text = tb.projectName;
+          _titleCtrl.text = tb.title;
+          _extractedTokens = tb.tokens;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isAnalyzing = false);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Could not pick file: $e'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
     }
   }
 
@@ -223,7 +245,7 @@ class _UploadDrawingSheetState extends State<UploadDrawingSheet> {
                       color: Colors.cyanAccent,
                       title: 'Photo Library',
                       subtitle: 'Pick high-resolution site photo from gallery',
-                      onTap: () => _pickFile(context),
+                      onTap: () => _pickFile(context, imagesOnly: true),
                     ),
                     const SizedBox(height: 10),
                     _buildOption(
@@ -231,7 +253,7 @@ class _UploadDrawingSheetState extends State<UploadDrawingSheet> {
                       color: Colors.amberAccent,
                       title: 'Take Site Photo (Camera)',
                       subtitle: 'Capture field piping or technical layout directly on site',
-                      onTap: () => _pickFile(context),
+                      onTap: () => _pickFile(context, imagesOnly: true),
                     ),
                   ] else ...[
                     // Title-block prefill card (Phase C)
