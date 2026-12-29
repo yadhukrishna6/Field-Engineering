@@ -10,6 +10,7 @@ class PhotoPreviewDialog extends StatelessWidget {
   final bool isDark;
   final bool canDelete;
   final VoidCallback? onDelete;
+  final ValueChanged<String>? onEditCaption;
 
   const PhotoPreviewDialog({
     super.key,
@@ -18,6 +19,7 @@ class PhotoPreviewDialog extends StatelessWidget {
     required this.isDark,
     this.canDelete = true,
     this.onDelete,
+    this.onEditCaption,
   });
 
   static Future<void> show(
@@ -27,6 +29,7 @@ class PhotoPreviewDialog extends StatelessWidget {
     required bool isDark,
     bool canDelete = true,
     VoidCallback? onDelete,
+    ValueChanged<String>? onEditCaption,
   }) {
     return showDialog(
       context: context,
@@ -36,6 +39,7 @@ class PhotoPreviewDialog extends StatelessWidget {
         isDark: isDark,
         canDelete: canDelete,
         onDelete: onDelete,
+        onEditCaption: onEditCaption,
       ),
     );
   }
@@ -69,7 +73,9 @@ class PhotoPreviewDialog extends StatelessWidget {
     }
 
     final gps = annotation.gps;
-    final caption = annotation.text ?? annotation.metadata?['caption'] ?? 'Field Photo Pin';
+    final caption = annotation.text ?? annotation.metadata?['caption']?.toString() ?? 'Field Photo Pin';
+    final manualLocation = annotation.metadata?['locationDescription']?.toString();
+    final linkedIssueRef = annotation.metadata?['linkedIssueRef']?.toString();
     final author = annotation.author ?? 'Field Engineer';
     final accuracy = annotation.metadata?['accuracy'] ?? '±3.0m';
     final dateStr = annotation.createdAt.toLocal().toString().substring(0, 16);
@@ -148,14 +154,61 @@ class PhotoPreviewDialog extends StatelessWidget {
             ),
             const SizedBox(height: 12),
 
-            // Caption
-            Text(
-              caption,
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: textColor),
+            // Caption + Inline Edit Button
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    caption,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: textColor),
+                  ),
+                ),
+                if (canDelete && onEditCaption != null)
+                  IconButton(
+                    icon: Icon(Icons.edit_rounded, size: 18, color: primaryColor),
+                    tooltip: 'Edit caption',
+                    onPressed: () async {
+                      final ctrl = TextEditingController(text: caption);
+                      final updated = await showDialog<String>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Edit Photo Caption'),
+                          content: TextField(
+                            controller: ctrl,
+                            autofocus: true,
+                            decoration: const InputDecoration(border: OutlineInputBorder()),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.of(ctx).pop(),
+                              child: const Text('Cancel'),
+                            ),
+                            ElevatedButton(
+                              onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+                              child: const Text('Save'),
+                            ),
+                          ],
+                        ),
+                      );
+                      ctrl.dispose();
+                      if (updated != null && updated.isNotEmpty) {
+                        onEditCaption!(updated);
+                        if (context.mounted) Navigator.of(context).pop();
+                      }
+                    },
+                  ),
+              ],
             ),
+            if (linkedIssueRef != null && linkedIssueRef.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Linked Issue / Callout: $linkedIssueRef',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: primaryColor),
+              ),
+            ],
             const SizedBox(height: 8),
 
-            // GPS Info Card
+            // GPS Info Card or Manual Location Fallback
             if (gps != null)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -190,6 +243,27 @@ class PhotoPreviewDialog extends StatelessWidget {
                           const SnackBar(content: Text('GPS coordinates copied to clipboard')),
                         );
                       },
+                    ),
+                  ],
+                ),
+              )
+            else if (manualLocation != null && manualLocation.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: primaryColor.withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: primaryColor.withOpacity(0.25)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.place_outlined, color: primaryColor, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Manual Location: $manualLocation',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: textColor),
+                      ),
                     ),
                   ],
                 ),

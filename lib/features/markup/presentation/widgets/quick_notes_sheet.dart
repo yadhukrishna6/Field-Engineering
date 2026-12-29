@@ -7,7 +7,9 @@ enum QuickNoteType {
   add('ADD', 'add', Color(0xFFE06A26), Color(0xFFC25E00), Icons.add_circle_outline_rounded, 'Mark new component to install'),
   replace('REPLACE', 'replace', Color(0xFFD03A33), Color(0xFFC62828), Icons.published_with_changes_rounded, 'Mark component for replacement'),
   relocate('RELOCATE', 'relocate', Color(0xFF1E88E5), Color(0xFF185FA5), Icons.drive_file_move_rounded, 'Relocate pipe spool / valve'),
-  verify('VERIFY IN FIELD', 'verify', Color(0xFF1E88E5), Color(0xFF185FA5), Icons.fact_check_outlined, 'Verify dimensions / specs on site');
+  verify('VERIFY IN FIELD', 'verify', Color(0xFF1E88E5), Color(0xFF185FA5), Icons.fact_check_outlined, 'Verify dimensions / specs on site'),
+  hold('HOLD', 'hold', Color(0xFFE06A26), Color(0xFFC25E00), Icons.pause_circle_outline_rounded, 'Hold work pending engineering review'),
+  checkDimension('CHECK DIMENSION', 'check_dimension', Color(0xFF2E7D32), Color(0xFF1F6B2D), Icons.straighten_rounded, 'Verify field dimension before cutting');
 
   final String label;
   final String changeType;

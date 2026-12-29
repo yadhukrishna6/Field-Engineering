@@ -7,10 +7,12 @@ import '../../domain/utils/photo_compressor.dart';
 
 class PhotoGpsPinResult {
   final String base64Image;
-  final GpsCoord gps;
+  final GpsCoord? gps;
   final String caption;
   final String accuracy;
   final int compressedSize;
+  final String? locationDescription;
+  final String? linkedIssueRef;
 
   const PhotoGpsPinResult({
     required this.base64Image,
@@ -18,6 +20,8 @@ class PhotoGpsPinResult {
     required this.caption,
     required this.accuracy,
     required this.compressedSize,
+    this.locationDescription,
+    this.linkedIssueRef,
   });
 }
 
@@ -50,12 +54,15 @@ class PhotoGpsPinSheet extends StatefulWidget {
 
 class _PhotoGpsPinSheetState extends State<PhotoGpsPinSheet> {
   final TextEditingController _captionController = TextEditingController();
+  final TextEditingController _manualLocationController = TextEditingController();
+  final TextEditingController _issueRefController = TextEditingController();
   Uint8List? _photoBytes;
   String? _compressedBase64;
   int _compressedBytesLength = 0;
   bool _isCompressing = false;
+  bool _gpsAvailable = true;
 
-  // Desert GPS coordinates
+  // Desert GPS coordinates (sample device fallback until live GPS plugin is added)
   final GpsCoord _currentGps = const GpsCoord(lat: 24.713600, lng: 46.675300);
   final String _accuracy = '±2.8m';
   final String _elevation = '104.5m ASL';
@@ -82,6 +89,8 @@ class _PhotoGpsPinSheetState extends State<PhotoGpsPinSheet> {
   @override
   void dispose() {
     _captionController.dispose();
+    _manualLocationController.dispose();
+    _issueRefController.dispose();
     super.dispose();
   }
 
@@ -224,7 +233,7 @@ class _PhotoGpsPinSheetState extends State<PhotoGpsPinSheet> {
           ),
           const SizedBox(height: 12),
 
-          // GPS Coordinates Card
+          // GPS Coordinates / Manual Location Card
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -232,45 +241,84 @@ class _PhotoGpsPinSheetState extends State<PhotoGpsPinSheet> {
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: primaryColor.withOpacity(0.3)),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(Icons.location_on_rounded, color: primaryColor, size: 22),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'LAT: ${_currentGps.lat.toStringAsFixed(6)}° N, LNG: ${_currentGps.lng.toStringAsFixed(6)}° E',
+                Row(
+                  children: [
+                    Icon(
+                      _gpsAvailable ? Icons.location_on_rounded : Icons.location_off_rounded,
+                      color: primaryColor,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _gpsAvailable
+                            ? 'GPS: ${_currentGps.lat.toStringAsFixed(6)}° N, ${_currentGps.lng.toStringAsFixed(6)}° E ($_accuracy)'
+                            : 'GPS unavailable — enter manual location below',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.bold,
                           color: textColor,
-                          fontFamily: 'monospace',
+                          fontFamily: _gpsAvailable ? 'monospace' : null,
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Accuracy: $_accuracy | Elev: $_elevation | Desert Field',
-                        style: TextStyle(fontSize: 10, color: textColor.withOpacity(0.7)),
-                      ),
-                    ],
+                    ),
+                    Switch(
+                      value: _gpsAvailable,
+                      activeColor: primaryColor,
+                      onChanged: (v) => setState(() => _gpsAvailable = v),
+                    ),
+                  ],
+                ),
+                if (!_gpsAvailable) ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _manualLocationController,
+                    style: TextStyle(color: textColor, fontSize: 12),
+                    decoration: InputDecoration(
+                      hintText: 'e.g., Pipe Rack B, North Gate Valve 14"-HC',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      isDense: true,
+                    ),
                   ),
+                ],
+                const SizedBox(height: 6),
+                Text(
+                  _gpsAvailable
+                      ? 'Elev: $_elevation | Toggle off to record manual location'
+                      : 'Location description will be stored with photo metadata',
+                  style: TextStyle(fontSize: 10, color: textColor.withOpacity(0.7)),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
 
           // Caption Input
           TextField(
             controller: _captionController,
             style: TextStyle(color: textColor, fontSize: 13),
             decoration: InputDecoration(
+              labelText: 'Photo caption',
               hintText: 'Add note / weld inspection / flange condition...',
               hintStyle: TextStyle(color: textColor.withOpacity(0.4), fontSize: 12),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          // Optional Linked Issue Reference
+          TextField(
+            controller: _issueRefController,
+            style: TextStyle(color: textColor, fontSize: 12),
+            decoration: InputDecoration(
+              labelText: 'Linked issue / callout (optional)',
+              hintText: 'e.g., ISS-001 or #001',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+              isDense: true,
             ),
           ),
           const SizedBox(height: 16),
@@ -285,13 +333,17 @@ class _PhotoGpsPinSheetState extends State<PhotoGpsPinSheet> {
             ),
             onPressed: () {
               final base64 = _compressedBase64 ?? base64Encode(PhotoCompressor.createMockFieldPhotoBytes());
+              final manualLoc = _manualLocationController.text.trim();
+              final issueRef = _issueRefController.text.trim();
               Navigator.of(context).pop(
                 PhotoGpsPinResult(
                   base64Image: base64,
-                  gps: _currentGps,
+                  gps: _gpsAvailable ? _currentGps : null,
                   caption: _captionController.text.trim().isEmpty ? 'Field Inspection Photo' : _captionController.text.trim(),
-                  accuracy: _accuracy,
+                  accuracy: _gpsAvailable ? _accuracy : 'Manual',
                   compressedSize: _compressedBytesLength,
+                  locationDescription: manualLoc.isEmpty ? null : manualLoc,
+                  linkedIssueRef: issueRef.isEmpty ? null : issueRef,
                 ),
               );
             },

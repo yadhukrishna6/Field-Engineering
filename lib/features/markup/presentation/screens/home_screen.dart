@@ -2,11 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import '../../../../core/settings/app_preferences_controller.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/theme_controller.dart';
+import '../../../field_sessions/data/field_session_repository.dart';
+import '../../../projects/presentation/controllers/projects_controller.dart';
 import '../../domain/models/drawing_file.dart';
 import '../controllers/drawings_list_controller.dart';
+import '../controllers/field_issues_controller.dart';
 import '../widgets/dune_wave_painter.dart';
+import '../widgets/field_issues_sheet.dart';
 import '../widgets/sync_status_chip.dart';
 import '../widgets/theme_selector_modal.dart';
 
@@ -42,13 +47,53 @@ class HomeScreen extends ConsumerWidget {
 
     final todayStr = DateFormat('EEEE, MMMM d').format(DateTime.now());
     final totalFiles = state.drawings.length;
+    final openIssuesCount = ref.watch(fieldIssuesControllerProvider).openCount;
+    final projects = ref.watch(projectsControllerProvider).projects;
+    final prefs = ref.watch(appPreferencesProvider);
+    final activeSession = ref.watch(fieldSessionsControllerProvider).activeSession;
     final recentDrawings = state.drawings.take(2).toList();
+    final recentProjects = projects.take(2).toList();
+    final lastSyncLabel = prefs.lastSyncAt != null
+        ? DateFormat('MMM d · HH:mm').format(prefs.lastSyncAt!)
+        : 'Local / Offline-first';
 
     return Scaffold(
       backgroundColor: backgroundColor,
       appBar: AppBar(
-        title: const Text('Drawing markup'),
+        title: const Text('FieldDraw'),
         actions: [
+          IconButton(
+            tooltip: 'Field Issues ($openIssuesCount open)',
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(Icons.report_problem_outlined, color: primaryColor),
+                if (openIssuesCount > 0)
+                  Positioned(
+                    right: -4,
+                    top: -4,
+                    child: Container(
+                      padding: const EdgeInsets.all(2),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFE06A26),
+                        shape: BoxShape.circle,
+                      ),
+                      constraints: const BoxConstraints(minWidth: 14, minHeight: 14),
+                      child: Text(
+                        '$openIssuesCount',
+                        style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            onPressed: () => FieldIssuesSheet.show(
+              context,
+              isOutdoor: isOutdoor,
+              isDark: isDark,
+            ),
+          ),
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 4),
             child: Center(child: SyncStatusChip()),
@@ -78,7 +123,155 @@ class HomeScreen extends ConsumerWidget {
 
             // Hero Card: Drawings
             _buildHeroCard(context, totalFiles, isOutdoor, isDark),
-            const SizedBox(height: 24),
+            const SizedBox(height: 14),
+
+            // Active Field Session Banner
+            if (activeSession != null) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: primaryColor.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: primaryColor, width: isOutdoor ? 1.6 : 1.0),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.engineering_rounded, color: primaryColor),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Active Field Session · ${activeSession.projectName}',
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: textColor),
+                          ),
+                          Text(
+                            '${activeSession.engineerName} · Started ${DateFormat('HH:mm').format(activeSession.startedAt)}',
+                            style: TextStyle(fontSize: 11, color: secondaryTextColor),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => context.go('/settings'),
+                      child: const Text('Manage'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+
+            // Quick Status Summary Row: Pending Issues | Projects | Last Sync
+            Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: () => context.go('/issues'),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: surfaceColor,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: outlineColor, width: isOutdoor ? 1.5 : 1.0),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Pending Issues', style: TextStyle(fontSize: 11, color: secondaryTextColor)),
+                          const SizedBox(height: 4),
+                          Text(
+                            '$openIssuesCount',
+                            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: openIssuesCount > 0 ? const Color(0xFFE06A26) : textColor),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: InkWell(
+                    onTap: () => context.go('/projects'),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: surfaceColor,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: outlineColor, width: isOutdoor ? 1.5 : 1.0),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Projects', style: TextStyle(fontSize: 11, color: secondaryTextColor)),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${projects.length}',
+                            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: textColor),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: surfaceColor,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: outlineColor, width: isOutdoor ? 1.5 : 1.0),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Last Sync', style: TextStyle(fontSize: 11, color: secondaryTextColor)),
+                        const SizedBox(height: 6),
+                        Text(
+                          lastSyncLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primaryColor),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+
+            if (recentProjects.isNotEmpty) ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Recent Projects', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: textColor)),
+                  TextButton(onPressed: () => context.go('/projects'), child: Text('View all', style: TextStyle(color: primaryColor))),
+                ],
+              ),
+              ...recentProjects.map(
+                (p) => Card(
+                  elevation: 0,
+                  color: surfaceColor,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(color: outlineColor),
+                  ),
+                  child: ListTile(
+                    leading: Icon(Icons.folder_rounded, color: primaryColor),
+                    title: Text(p.name, style: TextStyle(fontWeight: FontWeight.bold, color: textColor)),
+                    subtitle: Text('${p.jobNumber} · ${p.drawingIds.length} drawings'),
+                    onTap: () => context.go('/projects'),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
 
             // Recent Section Header
             Row(

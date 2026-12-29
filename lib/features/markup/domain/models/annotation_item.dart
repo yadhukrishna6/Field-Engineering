@@ -14,6 +14,7 @@ enum AnnotationType {
   rectangle('rectangle'),
   cloud('cloud'),
   circle('circle'),
+  ellipse('ellipse'),
   callout('callout'),
   text('text'),
   dimension('dimension'),
@@ -80,6 +81,9 @@ class AnnotationItem {
   final double strokeWidth;
   final List<Point2D> points;
   final List<Point2D>? rawPoints;
+  /// Optional normalized stylus pressures [0.0..1.0] aligned with [points].
+  /// Omitted from JSON when null for backward compatibility.
+  final List<double>? pointPressures;
   final String? text;
   final String? size;
   final Map<String, dynamic>? metadata;
@@ -106,6 +110,7 @@ class AnnotationItem {
     required this.strokeWidth,
     required this.points,
     this.rawPoints,
+    this.pointPressures,
     this.text,
     this.size,
     this.metadata,
@@ -146,6 +151,8 @@ class AnnotationItem {
     List<Point2D>? points,
     List<Point2D>? rawPoints,
     bool clearRawPoints = false,
+    List<double>? pointPressures,
+    bool clearPointPressures = false,
     String? text,
     String? size,
     Map<String, dynamic>? metadata,
@@ -171,6 +178,7 @@ class AnnotationItem {
       strokeWidth: strokeWidth ?? this.strokeWidth,
       points: points ?? this.points,
       rawPoints: clearRawPoints ? null : (rawPoints ?? this.rawPoints),
+      pointPressures: clearPointPressures ? null : (pointPressures ?? this.pointPressures),
       text: text ?? this.text,
       size: size ?? this.size,
       metadata: metadata ?? this.metadata,
@@ -222,6 +230,8 @@ class AnnotationItem {
     'strokeWidth': strokeWidth,
     'points': points.map((p) => p.toJson()).toList(),
     if (rawPoints != null) 'rawPoints': rawPoints!.map((p) => p.toJson()).toList(),
+    if (pointPressures != null && pointPressures!.isNotEmpty)
+      'pointPressures': pointPressures,
     if (text != null) 'text': text,
     if (size != null) 'size': size,
     if (metadata != null) 'metadata': metadata,
@@ -253,6 +263,11 @@ class AnnotationItem {
       rawPoints: json['rawPoints'] != null
           ? (json['rawPoints'] as List)
               .map((p) => Point2D.fromJson(p as Map<String, dynamic>))
+              .toList()
+          : null,
+      pointPressures: json['pointPressures'] != null
+          ? (json['pointPressures'] as List)
+              .map((p) => (p as num).toDouble())
               .toList()
           : null,
       text: json['text'] as String?,

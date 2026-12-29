@@ -19,6 +19,9 @@ class LayersPanel extends StatelessWidget {
   final String currentUser;
   final VoidCallback? onOpenRevisionCompare;
   final Map<String, int>? annotationCountsByAuthor;
+  final bool embedded;
+  final bool? isOutdoorOverride;
+  final bool? isDarkOverride;
 
   const LayersPanel({
     super.key,
@@ -35,62 +38,64 @@ class LayersPanel extends StatelessWidget {
     this.currentUser = 'Field Engineer',
     this.onOpenRevisionCompare,
     this.annotationCountsByAuthor,
+    this.embedded = false,
+    this.isOutdoorOverride,
+    this.isDarkOverride,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final textColor = isDark ? AppColors.darkText : AppColors.lightText;
-    final outlineColor = isDark ? AppColors.darkOutline : AppColors.lightOutline;
-    final primaryColor = isDark ? AppColors.darkPrimary : AppColors.lightPrimary;
+    final isOutdoor = isOutdoorOverride ?? false;
+    final isDark = isDarkOverride ?? (Theme.of(context).brightness == Brightness.dark);
+    final surfaceColor = isOutdoor
+        ? AppColors.outdoorSurface
+        : (isDark ? AppColors.darkSurface : AppColors.lightSurface);
+    final textColor = isOutdoor
+        ? AppColors.outdoorText
+        : (isDark ? AppColors.darkText : AppColors.lightText);
+    final outlineColor = isOutdoor
+        ? AppColors.outdoorOutline
+        : (isDark ? AppColors.darkOutline : AppColors.lightOutline);
+    final primaryColor = isOutdoor
+        ? AppColors.outdoorPrimary
+        : (isDark ? AppColors.darkPrimary : AppColors.lightPrimary);
 
-    return Container(
-      width: 270,
-      constraints: const BoxConstraints(maxHeight: 520),
-      decoration: BoxDecoration(
-        color: surfaceColor.withOpacity(0.97),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: outlineColor, width: 1.2),
-        boxShadow: const [
-          BoxShadow(color: Colors.black26, blurRadius: 12, offset: Offset(0, 4)),
-        ],
-      ),
-      child: SingleChildScrollView(
-        child: Column(
+    final content = Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Header
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 8, 4),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.layers_rounded, size: 18, color: primaryColor),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Layers & Review',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: textColor,
+            // Header (hidden when embedded in right properties panel)
+            if (!embedded) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 8, 4),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.layers_rounded, size: 18, color: primaryColor),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Layers & Review',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: textColor,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    onPressed: onClose,
-                  ),
-                ],
+                      ],
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: onClose,
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const Divider(height: 8),
+              const Divider(height: 8),
+            ],
 
             // Revision Compare Action Button (Phase D)
             if (onOpenRevisionCompare != null) ...[
@@ -342,8 +347,22 @@ class LayersPanel extends StatelessWidget {
 
             const SizedBox(height: 8),
           ],
-        ),
+        );
+
+    if (embedded) return content;
+
+    return Container(
+      width: 270,
+      constraints: const BoxConstraints(maxHeight: 520),
+      decoration: BoxDecoration(
+        color: surfaceColor.withOpacity(0.97),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: outlineColor, width: isOutdoor ? 1.5 : 1.2),
+        boxShadow: const [
+          BoxShadow(color: Colors.black26, blurRadius: 12, offset: Offset(0, 4)),
+        ],
       ),
+      child: SingleChildScrollView(child: content),
     );
   }
 

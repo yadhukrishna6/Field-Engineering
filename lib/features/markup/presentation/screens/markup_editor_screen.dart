@@ -11,24 +11,29 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/api/api_endpoints.dart';
 import '../../../../core/theme/glove_mode_controller.dart';
 import '../../../../core/theme/theme_controller.dart';
+import '../../../field_sessions/data/field_session_repository.dart';
 import '../../domain/models/annotation_item.dart';
 import '../../domain/models/drawing_file.dart';
 import '../../domain/models/field_change_item.dart';
 import '../../domain/models/markup_layer.dart';
 import '../../domain/models/point_2d.dart';
 import '../controllers/drawings_list_controller.dart';
+import '../controllers/field_issues_controller.dart';
 import '../controllers/markup_editor_controller.dart';
 import '../widgets/add_label_sheet.dart';
+import '../widgets/calibration_dialog.dart';
 import '../widgets/change_list_sheet.dart';
 import '../widgets/drawing_canvas_painter.dart';
 import '../widgets/drawing_search_bar.dart';
 import '../widgets/export_share_hub_sheet.dart';
 import '../widgets/field_calculations_sheet.dart';
+import '../widgets/field_issues_sheet.dart';
 import '../widgets/font_selector_sheet.dart';
 import '../widgets/layers_panel.dart';
 import '../widgets/markup_bottom_toolbar.dart';
 import '../widgets/minimap_view.dart';
 import '../widgets/note_box_dialog.dart';
+import '../widgets/pen_size_sheet.dart';
 import '../widgets/photo_gps_pin_sheet.dart';
 import '../widgets/photo_preview_dialog.dart';
 import '../widgets/quick_notes_sheet.dart';
@@ -38,7 +43,9 @@ import '../widgets/snap_settings_chip.dart';
 import '../widgets/stamps_sheet.dart';
 import '../widgets/sync_status_chip.dart';
 import '../widgets/theme_selector_modal.dart';
+import '../widgets/tool_properties_panel.dart';
 import '../widgets/wipe_lock_overlay.dart';
+import '../../domain/models/stylus_config.dart';
 
 class MarkupEditorScreen extends ConsumerStatefulWidget {
   final DrawingFile drawing;
@@ -58,12 +65,39 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
 
   Point2D? _pointerDownPoint;
   bool _isDraggingAnnotation = false;
+  bool _isStylusEraserActive = false;
   int _activePointers = 0;
+  late Widget _cachedBaseLayer;
 
   @override
   void initState() {
     super.initState();
     _transformationController.addListener(_onTransformChanged);
+    _cachedBaseLayer = _buildBaseLayer(widget.drawing);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(fieldSessionsControllerProvider.notifier).recordDrawingVisited(widget.drawing.id);
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant MarkupEditorScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.drawing.id != widget.drawing.id ||
+        oldWidget.drawing.localPath != widget.drawing.localPath ||
+        oldWidget.drawing.fileUrl != widget.drawing.fileUrl) {
+      _cachedBaseLayer = _buildBaseLayer(widget.drawing);
+    }
+  }
+
+  void _zoomBy(double factor) {
+    final current = _transformationController.value.clone();
+    final currentScale = current.getMaxScaleOnAxis();
+    final targetScale = (currentScale * factor).clamp(0.5, 8.0);
+    final applied = targetScale / currentScale;
+    current.scale(applied);
+    _transformationController.value = current;
   }
 
   void _onTransformChanged() {
@@ -91,11 +125,14 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
   }
 
   void _showShapesPopup(BuildContext context, MarkupEditorState state, MarkupEditorController controller) {
+    final themeState = ref.read(themeControllerProvider);
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       builder: (ctx) => ShapesSelectionPopup(
         currentShape: state.selectedShape,
+        isOutdoor: themeState.isOutdoorActive,
+        isDarkOverride: themeState.isDarkActive,
         onSelectShape: (shape) => controller.selectShape(shape),
       ),
     );
@@ -236,6 +273,8 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
 
   void _openExportHub(BuildContext context, MarkupEditorState state, bool isOutdoor, bool isDark) {
     final repo = ref.read(markupRepositoryProvider);
+    final activeSession = ref.read(fieldSessionsControllerProvider).activeSession;
+    final openIssues = ref.read(fieldIssuesControllerProvider).openCount;
     ExportShareHubSheet.show(
       context,
       drawing: widget.drawing,
@@ -243,6 +282,7 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
       repository: repo,
       isOutdoor: isOutdoor,
       isDark: isDark,
+      sessionReportMarkdown: activeSession?.toMarkdownReport(openIssuesCount: openIssues),
     );
   }
 
@@ -272,9 +312,9 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
         : (isDark ? AppColors.darkPrimary : AppColors.lightPrimary);
 
     final screenWidth = MediaQuery.of(context).size.width;
-    final isTabletLandscape = screenWidth >= 768;
 
     final changesCount = FieldChangeItem.extractChanges(state.annotations).length;
+    final openIssuesCount = ref.watch(fieldIssuesControllerProvider).openCount;
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
@@ -417,6 +457,53 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                   onPressed: () => _showFieldCalculations(context, state, isOutdoor, isDark),
                 ),
 
+                // 5b. Field Issues (Phase 2)
+                IconButton(
+                  icon: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(Icons.report_problem_outlined, color: primaryColor),
+                      if (openIssuesCount > 0)
+                        Positioned(
+                          right: -4,
+                          top: -4,
+                          child: Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFE06A26),
+                              shape: BoxShape.circle,
+                            ),
+                            constraints: const BoxConstraints(minWidth: 14, minHeight: 14),
+                            child: Text(
+                              '$openIssuesCount',
+                              style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  tooltip: 'Field Issues',
+                  onPressed: () => FieldIssuesSheet.show(
+                    context,
+                    currentDrawing: widget.drawing,
+                    currentPage: state.currentPage,
+                    isOutdoor: isOutdoor,
+                    isDark: isDark,
+                    onJumpToIssue: (issue) {
+                      if (issue.drawingId == widget.drawing.id &&
+                          issue.pageNumber != state.currentPage) {
+                        controller.setPage(issue.pageNumber);
+                      }
+                      if (issue.x != null && issue.y != null) {
+                        _transformationController.value = Matrix4.identity()
+                          ..scale(2.5)
+                          ..translate(-issue.x! * 400, -issue.y! * 300);
+                      }
+                    },
+                  ),
+                ),
+
                 // 6. Wide Screen Direct Actions (if width >= 950px) or Overflow Menu
                 if (screenWidth >= 950) ...[
                   if (widget.drawing.pageCount > 1) ...[
@@ -548,7 +635,17 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                   ),
                 ],
 
-                // 7. Save Markups
+                // 7. Full Canvas Mode Toggle
+                IconButton(
+                  icon: Icon(
+                    state.isFullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
+                    color: state.isFullscreen ? primaryColor : null,
+                  ),
+                  tooltip: state.isFullscreen ? 'Exit Full Canvas' : 'Full Canvas Mode',
+                  onPressed: () => controller.toggleFullscreen(),
+                ),
+
+                // 8. Save Markups
                 IconButton(
                   icon: const Icon(Icons.save_rounded),
                   tooltip: 'Save Markups (Ctrl+S)',
@@ -556,10 +653,17 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                 ),
               ],
             ),
-      body: Column(
-        children: [
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final isLandscapeTablet =
+              constraints.maxWidth >= 768 && constraints.maxWidth > constraints.maxHeight;
+          final showLeftRail = isLandscapeTablet && !state.isFullscreen;
+          final showRightPanel = isLandscapeTablet && !state.isFullscreen && state.isRightPanelOpen;
+
+          return Column(
+            children: [
           // Phase D: Read-Only Approved Banner
-          if (state.isReadOnly)
+          if (state.isReadOnly && !state.isFullscreen)
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -616,11 +720,11 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
           Expanded(
             child: Row(
               children: [
-                // Left Tool Rail (Tablet Landscape & Desktop)
-                if (isTabletLandscape)
+                // Left Tool Rail (Landscape Tablet)
+                if (showLeftRail)
                   _buildLeftToolRail(context, state, controller, isOutdoor, isDark, isGlove),
 
-                // Main Canvas Area with Overlays
+                // Main Canvas Area with Overlays (consumes all remaining space)
                 Expanded(
                   child: Stack(
                     children: [
@@ -629,22 +733,168 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                         child: _buildCanvasArea(state, controller, isDark, isOutdoor, gloveState.tapDistanceThreshold),
                       ),
 
-                      // Top-Left Smart Snap Chip
-                      Positioned(
-                        left: 12,
-                        top: 12,
-                        child: SnapSettingsChip(
-                          snapConfig: state.snapConfig,
-                          onConfigChanged: (cfg) => controller.setSnapConfig(cfg),
+                      // Top-Left Smart Snap Chip (Outdoor-aware)
+                      if (!state.isFullscreen)
+                        Positioned(
+                          left: 12,
+                          top: 12,
+                          child: SnapSettingsChip(
+                            snapConfig: state.snapConfig,
+                            isOutdoor: isOutdoor,
+                            isDarkOverride: isDark,
+                            onConfigChanged: (cfg) => controller.setSnapConfig(cfg),
+                          ),
                         ),
-                      ),
 
-                      // Top-Right Collapsible Layers Panel
-                      if (state.isLayersPanelOpen)
+                      // Landscape Right Panel Re-open Pill when collapsed
+                      if (isLandscapeTablet && !state.isFullscreen && !state.isRightPanelOpen)
                         Positioned(
                           right: 12,
                           top: 12,
+                          child: Material(
+                            elevation: 4,
+                            borderRadius: BorderRadius.circular(20),
+                            color: isOutdoor
+                                ? AppColors.outdoorSurface
+                                : (isDark ? AppColors.darkSurface : AppColors.lightSurface),
+                            child: InkWell(
+                              onTap: () => controller.toggleRightPanel(),
+                              borderRadius: BorderRadius.circular(20),
+                              child: Container(
+                                constraints: BoxConstraints(minHeight: isGlove ? 56 : 38),
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: primaryColor, width: isOutdoor ? 1.6 : 1.2),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.tune_rounded, size: isGlove ? 22 : 16, color: primaryColor),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Properties',
+                                      style: TextStyle(
+                                        fontSize: isOutdoor ? 12 : 11,
+                                        fontWeight: FontWeight.bold,
+                                        color: primaryColor,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+
+                      // Full Canvas Mode Floating Exit Pill
+                      if (state.isFullscreen)
+                        Positioned(
+                          right: 12,
+                          top: 12,
+                          child: Material(
+                            elevation: 6,
+                            borderRadius: BorderRadius.circular(24),
+                            color: primaryColor,
+                            child: InkWell(
+                              onTap: () => controller.toggleFullscreen(),
+                              borderRadius: BorderRadius.circular(24),
+                              child: Container(
+                                constraints: BoxConstraints(minHeight: isGlove ? 56 : 42),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.fullscreen_exit_rounded, size: 20, color: Colors.white),
+                                    SizedBox(width: 6),
+                                    Text(
+                                      'Exit Full Canvas',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+
+                      // Portrait Floating Quick Actions (Settings / Layers / Drawer / Undo)
+                      if (!isLandscapeTablet && !state.isFullscreen)
+                        Positioned(
+                          right: 12,
+                          top: 12,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _buildQuickActionFab(
+                                icon: Icons.tune_rounded,
+                                tooltip: 'Tool Settings',
+                                isOutdoor: isOutdoor,
+                                isDark: isDark,
+                                isGlove: isGlove,
+                                primaryColor: primaryColor,
+                                onTap: () {
+                                  controller.setRightPanelTab(0);
+                                  ToolPropertiesPanel.showAsBottomSheet(
+                                    context,
+                                    drawing: widget.drawing,
+                                    state: state,
+                                    controller: controller,
+                                    onOpenRevisionCompare: () =>
+                                        _showRevisionCompare(context, state, isOutdoor, isDark),
+                                    onEditJobNumber: () =>
+                                        _showJobNumberDialog(context, state, controller),
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 8),
+                              _buildQuickActionFab(
+                                icon: Icons.layers_rounded,
+                                tooltip: 'Layers & Authors',
+                                isOutdoor: isOutdoor,
+                                isDark: isDark,
+                                isGlove: isGlove,
+                                primaryColor: primaryColor,
+                                onTap: () {
+                                  controller.setRightPanelTab(1);
+                                  ToolPropertiesPanel.showAsBottomSheet(
+                                    context,
+                                    drawing: widget.drawing,
+                                    state: state,
+                                    controller: controller,
+                                    onOpenRevisionCompare: () =>
+                                        _showRevisionCompare(context, state, isOutdoor, isDark),
+                                    onEditJobNumber: () =>
+                                        _showJobNumberDialog(context, state, controller),
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 8),
+                              _buildQuickActionFab(
+                                icon: Icons.fullscreen_rounded,
+                                tooltip: 'Full Canvas Mode',
+                                isOutdoor: isOutdoor,
+                                isDark: isDark,
+                                isGlove: isGlove,
+                                primaryColor: primaryColor,
+                                onTap: () => controller.toggleFullscreen(),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                      // Floating Layers Panel (only when toggled via bottom bar in portrait or when right panel is collapsed)
+                      if (state.isLayersPanelOpen && !showRightPanel && !state.isFullscreen)
+                        Positioned(
+                          right: 12,
+                          top: 62,
                           child: LayersPanel(
+                            isOutdoorOverride: isOutdoor,
+                            isDarkOverride: isDark,
                             layerVisibility: state.layerVisibility,
                             conflictCopies: state.conflictCopies,
                             availableAuthors: state.availableAuthors,
@@ -660,19 +910,21 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                           ),
                         ),
 
-                      // Bottom-Right Floating Minimap
+                      // Bottom-Right Floating Minimap (Outdoor-aware)
                       Positioned(
                         right: 12,
                         bottom: 12,
                         child: MinimapView(
                           transformationController: _transformationController,
                           drawing: widget.drawing,
+                          isOutdoor: isOutdoor,
+                          isDarkOverride: isDark,
                           onResetZoom: _handleResetZoom,
                         ),
                       ),
 
                       // In-Drawing Text Search Overlay (Phase C)
-                      if (state.isSearchOpen)
+                      if (state.isSearchOpen && !state.isFullscreen)
                         Positioned(
                           top: 12,
                           left: 60,
@@ -707,22 +959,43 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                     ],
                   ),
                 ),
+
+                // Right-Side Context-Sensitive Properties Panel (Landscape Tablet)
+                if (showRightPanel)
+                  ToolPropertiesPanel(
+                    drawing: widget.drawing,
+                    state: state,
+                    controller: controller,
+                    onCollapseOrClose: () => controller.toggleRightPanel(),
+                    onOpenRevisionCompare: () =>
+                        _showRevisionCompare(context, state, isOutdoor, isDark),
+                    onEditJobNumber: () =>
+                        _showJobNumberDialog(context, state, controller),
+                  ),
               ],
             ),
           ),
 
-          // Phone Tools Rail / Bottom Bar
-          if (!isTabletLandscape)
-            _buildPhoneToolRail(context, state, controller, isOutdoor, isDark, isGlove),
+          // Portrait / Phone Collapsible Tool Drawer
+          if (!isLandscapeTablet && !state.isFullscreen)
+            _buildPortraitToolDrawer(context, state, controller, isOutdoor, isDark, isGlove),
 
-          // Bottom Bar
-          MarkupBottomToolbar(
-            state: state,
-            controller: controller,
-            onResetZoom: _handleResetZoom,
-            onEditJobNumber: () => _showJobNumberDialog(context, state, controller),
-          ),
+          // Bottom Bar (hidden in Full Canvas Mode)
+          if (!state.isFullscreen)
+            MarkupBottomToolbar(
+              state: state,
+              controller: controller,
+              pageCount: widget.drawing.pageCount,
+              onResetZoom: _handleResetZoom,
+              onZoomIn: () => _zoomBy(1.25),
+              onZoomOut: () => _zoomBy(0.8),
+              onRotateCanvas: () => controller.rotateCanvasClockwise(),
+              onToggleFullscreen: () => controller.toggleFullscreen(),
+              onEditJobNumber: () => _showJobNumberDialog(context, state, controller),
+            ),
         ],
+          );
+        },
       ),
     ),
   ),
@@ -761,6 +1034,8 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
       {'tool': MarkupTool.stamp, 'icon': Icons.approval_rounded, 'label': 'Stamp'},
       {'tool': MarkupTool.photo, 'icon': Icons.photo_camera_rounded, 'label': 'Photo'},
       {'tool': MarkupTool.shapes, 'icon': Icons.category_rounded, 'label': 'Shapes'},
+      {'tool': MarkupTool.measure, 'icon': Icons.straighten_rounded, 'label': 'Measure'},
+      {'tool': MarkupTool.callout, 'icon': Icons.pin_drop_rounded, 'label': 'Callout'},
       {'tool': MarkupTool.eraser, 'icon': Icons.auto_fix_high_rounded, 'label': 'Eraser'},
     ];
 
@@ -806,6 +1081,19 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                   } else {
                     controller.selectTool(MarkupTool.stamp);
                   }
+                } else if ((tool == MarkupTool.pen ||
+                        tool == MarkupTool.marker ||
+                        tool == MarkupTool.highlighter) &&
+                    state.selectedTool == tool) {
+                  PenSizeSheet.show(
+                    context,
+                    initialWidth: state.activeStrokeWidth,
+                    activeColor: state.activeColor,
+                    isGloveMode: isGlove,
+                    isDark: isDark,
+                    isOutdoor: isOutdoor,
+                    onWidthChanged: (width) => controller.setStrokeWidth(width),
+                  );
                 } else {
                   controller.selectTool(tool);
                 }
@@ -832,7 +1120,9 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      t['label'] as String,
+                      tool == MarkupTool.pen
+                          ? 'Pen (${PenSizeSheet.formatSize(state.activeStrokeWidth)})'
+                          : t['label'] as String,
                       style: TextStyle(
                         fontSize: isOutdoor ? 11 : 10,
                         fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
@@ -882,6 +1172,8 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
       {'tool': MarkupTool.stamp, 'icon': Icons.approval_rounded, 'label': 'Stamp'},
       {'tool': MarkupTool.photo, 'icon': Icons.photo_camera_rounded, 'label': 'Photo'},
       {'tool': MarkupTool.shapes, 'icon': Icons.category_rounded, 'label': 'Shapes'},
+      {'tool': MarkupTool.measure, 'icon': Icons.straighten_rounded, 'label': 'Measure'},
+      {'tool': MarkupTool.callout, 'icon': Icons.pin_drop_rounded, 'label': 'Callout'},
       {'tool': MarkupTool.eraser, 'icon': Icons.auto_fix_high_rounded, 'label': 'Eraser'},
     ];
 
@@ -927,6 +1219,19 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                   } else {
                     controller.selectTool(MarkupTool.stamp);
                   }
+                } else if ((tool == MarkupTool.pen ||
+                        tool == MarkupTool.marker ||
+                        tool == MarkupTool.highlighter) &&
+                    state.selectedTool == tool) {
+                  PenSizeSheet.show(
+                    context,
+                    initialWidth: state.activeStrokeWidth,
+                    activeColor: state.activeColor,
+                    isGloveMode: isGlove,
+                    isDark: isDark,
+                    isOutdoor: isOutdoor,
+                    onWidthChanged: (width) => controller.setStrokeWidth(width),
+                  );
                 } else {
                   controller.selectTool(tool);
                 }
@@ -950,7 +1255,9 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                     Icon(t['icon'] as IconData, size: isGlove ? 22 : 20, color: isSelected ? primaryColor : textColor),
                     const SizedBox(height: 2),
                     Text(
-                      t['label'] as String,
+                      tool == MarkupTool.pen
+                          ? 'Pen ${PenSizeSheet.formatSize(state.activeStrokeWidth)}'
+                          : t['label'] as String,
                       style: TextStyle(
                         fontSize: 9,
                         fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
@@ -964,6 +1271,127 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
           );
         }).toList(),
       ),
+    );
+  }
+
+  Widget _buildQuickActionFab({
+    required IconData icon,
+    required String tooltip,
+    required bool isOutdoor,
+    required bool isDark,
+    required bool isGlove,
+    required Color primaryColor,
+    required VoidCallback onTap,
+  }) {
+    final surfaceColor = isOutdoor
+        ? AppColors.outdoorSurface
+        : (isDark ? AppColors.darkSurface : AppColors.lightSurface);
+    final outlineColor = isOutdoor
+        ? AppColors.outdoorOutline
+        : (isDark ? AppColors.darkOutline : AppColors.lightOutline);
+    final size = isGlove ? 56.0 : (isOutdoor ? 48.0 : 42.0);
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        elevation: 4,
+        shape: const CircleBorder(),
+        color: surfaceColor,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: isOutdoor ? primaryColor : outlineColor,
+                width: isOutdoor ? 1.8 : 1.1,
+              ),
+            ),
+            child: Icon(icon, size: isGlove ? 24 : 20, color: primaryColor),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPortraitToolDrawer(
+    BuildContext context,
+    MarkupEditorState state,
+    MarkupEditorController controller,
+    bool isOutdoor,
+    bool isDark,
+    bool isGlove,
+  ) {
+    final surfaceColor = isOutdoor
+        ? AppColors.outdoorSurface
+        : (isDark ? AppColors.darkSurface : AppColors.lightSurface);
+    final outlineColor = isOutdoor
+        ? AppColors.outdoorOutline
+        : (isDark ? AppColors.darkOutline : AppColors.lightOutline);
+    final primaryColor = isOutdoor
+        ? AppColors.outdoorPrimary
+        : (isDark ? AppColors.darkPrimary : AppColors.lightPrimary);
+    final textColor = isOutdoor
+        ? AppColors.outdoorText
+        : (isDark ? AppColors.darkText : AppColors.lightText);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Collapsible handle header
+        InkWell(
+          onTap: () => controller.togglePortraitToolDrawer(),
+          child: Container(
+            width: double.infinity,
+            constraints: BoxConstraints(minHeight: isGlove ? 44 : 30),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            decoration: BoxDecoration(
+              color: surfaceColor,
+              border: Border(top: BorderSide(color: outlineColor, width: isOutdoor ? 1.5 : 1.0)),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.handyman_rounded, size: 14, color: primaryColor),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Tools · ${state.selectedTool.name.toUpperCase()} (${PenSizeSheet.formatSize(state.activeStrokeWidth)})',
+                      style: TextStyle(
+                        fontSize: isOutdoor ? 11.5 : 10.5,
+                        fontWeight: FontWeight.bold,
+                        color: textColor,
+                      ),
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      state.isPortraitToolDrawerOpen ? 'Hide' : 'Show',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: primaryColor),
+                    ),
+                    Icon(
+                      state.isPortraitToolDrawerOpen
+                          ? Icons.keyboard_arrow_down_rounded
+                          : Icons.keyboard_arrow_up_rounded,
+                      size: 18,
+                      color: primaryColor,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (state.isPortraitToolDrawerOpen)
+          _buildPhoneToolRail(context, state, controller, isOutdoor, isDark, isGlove),
+      ],
     );
   }
 
@@ -984,10 +1412,14 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
         minScale: 0.5,
         maxScale: 8.0,
         boundaryMargin: const EdgeInsets.all(200),
-        panEnabled: false, // 1-finger is dedicated to drawing; 2-finger pinch/drag smoothly zooms and pans
+        // In Stylus-Only / Palm Rejection mode, touch smoothly pans & zooms while active stylus draws.
+        // In Touch Ink mode, 1-finger draws and 2-finger pinch zooms.
+        panEnabled: !state.allowFingerDrawing && !isLocked,
         scaleEnabled: !isLocked,
         child: Center(
-          child: AspectRatio(
+          child: RotatedBox(
+            quarterTurns: state.canvasQuarterTurns,
+            child: AspectRatio(
             aspectRatio: 1.414, // A3 Landscape proportion
             child: Listener(
               onPointerDown: (event) {
@@ -996,10 +1428,13 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                 if (_activePointers > 1) {
                   // Multi-touch: user is pinching/zooming with 2 fingers, cancel active stroke
                   controller.cancelStroke();
+                  _isStylusEraserActive = false;
                   return;
                 }
 
-                final isStylusOrPointer = event.kind == PointerDeviceKind.stylus ||
+                final isStylusEvent = event.kind == PointerDeviceKind.stylus ||
+                    event.kind == PointerDeviceKind.invertedStylus;
+                final isStylusOrPointer = isStylusEvent ||
                     event.kind == PointerDeviceKind.mouse ||
                     event.kind == PointerDeviceKind.trackpad;
 
@@ -1007,8 +1442,24 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                   return;
                 }
 
+                final normalizedPressure = isStylusEvent ? StylusConfig.normalizePressure(event) : null;
+                if (isStylusEvent) {
+                  controller.recordStylusSample(normalizedPressure: normalizedPressure);
+                }
+
                 final p = _screenToPage(event.position);
                 _pointerDownPoint = p;
+
+                // Hardware eraser end or stylus side button erases immediately
+                if (StylusConfig.isEraserStylusEvent(
+                  event,
+                  buttonAsEraser: state.stylusConfig.stylusButtonAsEraser,
+                )) {
+                  _isStylusEraserActive = true;
+                  if (!state.isReadOnly) controller.eraseAt(p);
+                  return;
+                }
+                _isStylusEraserActive = false;
 
                 // Check if user tapped an existing photoPin
                 AnnotationItem? hitPhotoPin;
@@ -1025,16 +1476,49 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
 
                 if (hitPhotoPin != null) {
                   final themeState = ref.read(themeControllerProvider);
+                  final photoAnn = hitPhotoPin;
                   PhotoPreviewDialog.show(
                     context,
-                    annotation: hitPhotoPin,
+                    annotation: photoAnn,
                     isOutdoor: themeState.isOutdoorActive,
                     isDark: themeState.isDarkActive,
                     canDelete: !state.isReadOnly,
+                    onEditCaption: (newCaption) {
+                      controller.updateAnnotationCaption(photoAnn.id, newCaption);
+                    },
                     onDelete: () {
-                      controller.selectAnnotation(hitPhotoPin!.id);
+                      controller.selectAnnotation(photoAnn.id);
                       controller.deleteSelectedLabel();
                     },
+                  );
+                  return;
+                }
+
+                // Check if user tapped an existing numbered callout -> open linked Field Issues
+                AnnotationItem? hitCallout;
+                for (final ann in state.annotations) {
+                  if (ann.type == AnnotationType.callout && ann.points.length >= 2) {
+                    final boxOrigin = ann.points[1];
+                    if ((p.x >= boxOrigin.x - 0.01 && p.x <= boxOrigin.x + 0.14 &&
+                            p.y >= boxOrigin.y - 0.01 && p.y <= boxOrigin.y + 0.08) ||
+                        ((p.x - ann.points[0].x).abs() + (p.y - ann.points[0].y).abs() < 0.03)) {
+                      hitCallout = ann;
+                      break;
+                    }
+                  }
+                }
+                if (hitCallout != null && state.selectedTool != MarkupTool.eraser) {
+                  final themeState = ref.read(themeControllerProvider);
+                  final refCode = hitCallout.metadata?['calloutRef']?.toString() ?? hitCallout.text;
+                  FieldIssuesSheet.show(
+                    context,
+                    currentDrawing: widget.drawing,
+                    currentPage: state.currentPage,
+                    initialCalloutRef: refCode,
+                    initialX: hitCallout.points.first.x,
+                    initialY: hitCallout.points.first.y,
+                    isOutdoor: themeState.isOutdoorActive,
+                    isDark: themeState.isDarkActive,
                   );
                   return;
                 }
@@ -1043,8 +1527,42 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
 
                 if (state.selectedTool == MarkupTool.eraser) {
                   controller.eraseAt(p);
+                } else if (state.selectedTool == MarkupTool.calibrate) {
+                  final start = state.pendingCalibrationStart;
+                  if (start == null) {
+                    controller.setPendingCalibrationStart(p);
+                  } else {
+                    final themeState = ref.read(themeControllerProvider);
+                    CalibrationDialog.show(
+                      context,
+                      initialUnit: state.activeMeasurementUnit,
+                      isRasterDrawing: !widget.drawing.isPdf,
+                      isOutdoor: themeState.isOutdoorActive,
+                      isDark: themeState.isDarkActive,
+                    ).then((result) {
+                      if (result != null) {
+                        controller.setMeasurementUnit(result.unit);
+                        controller.applyCalibration(
+                          pointA: start,
+                          pointB: p,
+                          realDistanceMm: result.realDistanceMm,
+                        );
+                      } else {
+                        controller.setPendingCalibrationStart(null);
+                      }
+                    });
+                  }
+                } else if (state.selectedTool == MarkupTool.measure) {
+                  final start = state.pendingMeasureStart;
+                  if (start == null) {
+                    controller.setPendingMeasureStart(p);
+                  } else {
+                    controller.addDimensionMeasurement(p1: start, p2: p);
+                  }
+                } else if (state.selectedTool == MarkupTool.callout) {
+                  controller.addNumberedCallout(target: p);
                 } else if (state.selectedTool == MarkupTool.photo) {
-                  // Phase D: Place Photo + GPS Pin
+                  // Phase D & 2: Place Photo + GPS / Manual Location Pin
                   final themeState = ref.read(themeControllerProvider);
                   PhotoGpsPinSheet.show(
                     context,
@@ -1059,6 +1577,8 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                         gps: result.gps,
                         caption: result.caption,
                         accuracy: result.accuracy,
+                        locationDescription: result.locationDescription,
+                        linkedIssueRef: result.linkedIssueRef,
                       );
                     }
                   });
@@ -1111,13 +1631,23 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                     // Place new stamp / seal / signature
                     final sType = state.activeStampType ?? StampType.approved;
                     final themeState = ref.read(themeControllerProvider);
-                    controller.addStamp(
+                    final placed = controller.addStamp(
                       stampTitle: sType.title,
                       color: sType.getColor(themeState.isOutdoorActive),
                       x: p.x,
                       y: p.y,
                       sealCode: sType.sealCode,
                     );
+                    if (!placed && mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Controlled seal requires Reviewer or Admin / Licensed PE role (current: ${state.userRole.displayName}). Update in Settings.',
+                          ),
+                          backgroundColor: Colors.redAccent,
+                        ),
+                      );
+                    }
                   }
                 } else if (state.selectedTool == MarkupTool.noteBox) {
                   // Phase B: Note box placement dialog
@@ -1162,13 +1692,15 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                     _isDraggingAnnotation = false;
                   }
                 } else {
-                  controller.startStroke(p);
+                  controller.startStroke(p, pressure: normalizedPressure);
                 }
               },
               onPointerMove: (event) {
                 if (isLocked || state.isReadOnly) return;
                 if (_activePointers > 1) return; // Ignore stroke updates while multi-touch zooming
-                final isStylusOrPointer = event.kind == PointerDeviceKind.stylus ||
+                final isStylusEvent = event.kind == PointerDeviceKind.stylus ||
+                    event.kind == PointerDeviceKind.invertedStylus;
+                final isStylusOrPointer = isStylusEvent ||
                     event.kind == PointerDeviceKind.mouse ||
                     event.kind == PointerDeviceKind.trackpad;
 
@@ -1178,20 +1710,32 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
 
                 final p = _screenToPage(event.position);
 
-                if (state.selectedTool == MarkupTool.eraser) {
+                if (_isStylusEraserActive || state.selectedTool == MarkupTool.eraser) {
                   controller.eraseAt(p);
                 } else if (_isDraggingAnnotation && state.selectedAnnotationId != null) {
                   controller.moveAnnotation(state.selectedAnnotationId!, p);
                 } else if (state.selectedTool != MarkupTool.quickNote &&
                            state.selectedTool != MarkupTool.stamp &&
                            state.selectedTool != MarkupTool.noteBox &&
+                           state.selectedTool != MarkupTool.measure &&
+                           state.selectedTool != MarkupTool.calibrate &&
+                           state.selectedTool != MarkupTool.callout &&
                            state.selectedTool != MarkupTool.photo) {
-                  controller.appendStrokePoint(p);
+                  final normalizedPressure = isStylusEvent ? StylusConfig.normalizePressure(event) : null;
+                  if (isStylusEvent) {
+                    controller.recordStylusSample(normalizedPressure: normalizedPressure);
+                  }
+                  controller.appendStrokePoint(p, pressure: normalizedPressure);
                 }
               },
               onPointerUp: (event) {
                 if (_activePointers > 0) _activePointers--;
                 if (_activePointers > 0) return;
+                if (_isStylusEraserActive) {
+                  _isStylusEraserActive = false;
+                  _pointerDownPoint = null;
+                  return;
+                }
                 if (isLocked || state.isReadOnly) return;
                 final p = _screenToPage(event.position);
 
@@ -1226,6 +1770,9 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                            state.selectedTool != MarkupTool.quickNote &&
                            state.selectedTool != MarkupTool.stamp &&
                            state.selectedTool != MarkupTool.noteBox &&
+                           state.selectedTool != MarkupTool.measure &&
+                           state.selectedTool != MarkupTool.calibrate &&
+                           state.selectedTool != MarkupTool.callout &&
                            state.selectedTool != MarkupTool.photo) {
                   controller.finishStroke();
                 }
@@ -1249,9 +1796,9 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    // Original Blueprint Layer (respects layer visibility)
+                    // Original Blueprint Layer (cached so tool/color/panel edits never reload the PDF)
                     if (showOriginal)
-                      _buildBaseLayer(widget.drawing),
+                      _cachedBaseLayer,
 
                     // Custom Vector Inking & Annotation Layer
                     LayoutBuilder(
@@ -1276,6 +1823,7 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                                 layerVisibility: state.layerVisibility,
                                 selectedAnnotationId: state.selectedAnnotationId,
                                 activeStrokePoints: state.activeStrokePoints,
+                                activeStrokePressures: state.activeStrokePressures,
                                 activeColor: state.activeColor,
                                 activeStrokeWidth: state.activeStrokeWidth,
                                 activeToolType: currentToolType,
@@ -1283,6 +1831,15 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                                 canvasSize: size,
                                 searchHighlightToken: state.searchHighlightToken,
                                 isAuthorVisible: (author) => state.isAuthorVisible(author),
+                                usePressureForActiveStroke:
+                                    state.stylusConfig.pressureSensitivityEnabled &&
+                                    state.stylusConfig.variablePressureDetected,
+                                pressureCurveTransform: state.stylusConfig.pressureCurve.apply,
+                                pendingAnchorPoint: state.pendingCalibrationStart ??
+                                    state.pendingMeasureStart,
+                                pendingAnchorLabel: state.pendingCalibrationStart != null
+                                    ? 'CAL A'
+                                    : (state.pendingMeasureStart != null ? 'DIM A' : null),
                               ),
                             ),
                             // Floating Action Overlay for Selected Annotation
@@ -1304,6 +1861,7 @@ class _MarkupEditorScreenState extends ConsumerState<MarkupEditorScreen> {
                 ),
               ),
             ),
+          ),
           ),
         ),
       ),

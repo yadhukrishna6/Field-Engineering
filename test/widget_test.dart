@@ -15,7 +15,11 @@ void main() {
 
     expect(find.byType(DrawingMarkupApp), findsOneWidget);
     expect(find.byType(HomeScreen), findsOneWidget);
-    expect(find.text('Drawing markup'), findsOneWidget);
-    expect(find.text('Drawings'), findsOneWidget);
+    expect(find.text('FieldDraw'), findsOneWidget);
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('Drawings'), findsWidgets);
+    expect(find.text('Projects'), findsWidgets);
+    expect(find.text('Issues'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
   });
 }

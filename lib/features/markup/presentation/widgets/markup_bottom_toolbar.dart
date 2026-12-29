@@ -6,6 +6,7 @@ import '../../../../core/theme/glove_mode_controller.dart';
 import '../../../../core/theme/theme_controller.dart';
 import '../controllers/markup_editor_controller.dart';
 import 'font_selector_sheet.dart';
+import 'pen_size_sheet.dart';
 import 'quick_notes_sheet.dart';
 import 'stamps_sheet.dart';
 
@@ -14,6 +15,11 @@ class MarkupBottomToolbar extends ConsumerWidget {
   final MarkupEditorController controller;
   final VoidCallback onResetZoom;
   final VoidCallback? onEditJobNumber;
+  final int pageCount;
+  final VoidCallback? onZoomIn;
+  final VoidCallback? onZoomOut;
+  final VoidCallback? onToggleFullscreen;
+  final VoidCallback? onRotateCanvas;
 
   const MarkupBottomToolbar({
     super.key,
@@ -21,6 +27,11 @@ class MarkupBottomToolbar extends ConsumerWidget {
     required this.controller,
     required this.onResetZoom,
     this.onEditJobNumber,
+    this.pageCount = 1,
+    this.onZoomIn,
+    this.onZoomOut,
+    this.onToggleFullscreen,
+    this.onRotateCanvas,
   });
 
   String _getColorMeaningTooltip(Color color) {
@@ -251,7 +262,7 @@ class MarkupBottomToolbar extends ConsumerWidget {
 
               const SizedBox(width: 12),
 
-              // Center: Preset Color Dots with Tooltips
+              // Center: Preset Color Dots with Tooltips + Pen Size Selector
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: activeColorPresets.map((color) {
@@ -287,6 +298,69 @@ class MarkupBottomToolbar extends ConsumerWidget {
                     ),
                   );
                 }).toList(),
+              ),
+
+              const SizedBox(width: 10),
+
+              // Pen Size Selector Chip (explicitly mentions current px size)
+              Tooltip(
+                message: 'Pen Size: ${PenSizeSheet.formatSize(state.activeStrokeWidth)} (${PenSizeSheet.labelForSize(state.activeStrokeWidth)}). Tap to adjust.',
+                child: InkWell(
+                  onTap: () {
+                    PenSizeSheet.show(
+                      context,
+                      initialWidth: state.activeStrokeWidth,
+                      activeColor: state.activeColor,
+                      isGloveMode: isGlove,
+                      isDark: isDark,
+                      isOutdoor: isOutdoor,
+                      onWidthChanged: (width) => controller.setStrokeWidth(width),
+                    );
+                  },
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    constraints: BoxConstraints(minHeight: minTouchTarget, minWidth: minTouchTarget),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: primaryColor.withOpacity(0.08),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: outlineColor,
+                        width: isOutdoor ? 1.5 : 1.0,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: Center(
+                            child: Container(
+                              width: (state.activeStrokeWidth * 1.4).clamp(4.0, 16.0),
+                              height: (state.activeStrokeWidth * 1.4).clamp(4.0, 16.0),
+                              decoration: BoxDecoration(
+                                color: state.activeColor,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Pen: ${PenSizeSheet.formatSize(state.activeStrokeWidth)}',
+                          style: TextStyle(
+                            fontSize: isOutdoor ? 12 : 11,
+                            fontWeight: FontWeight.bold,
+                            color: textColor,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(Icons.arrow_drop_down_rounded, size: 16, color: textColor.withOpacity(0.7)),
+                      ],
+                    ),
+                  ),
+                ),
               ),
 
               const SizedBox(width: 12),
@@ -439,7 +513,43 @@ class MarkupBottomToolbar extends ConsumerWidget {
                     onPressed: state.canRedo ? () => controller.redo() : null,
                   ),
 
-                  // Zoom Percentage Chip
+                  // Sheet Navigation (multi-page drawings)
+                  if (pageCount > 1) ...[
+                    IconButton(
+                      icon: Icon(Icons.chevron_left_rounded, size: iconSize - 2),
+                      color: state.currentPage > 1 ? textColor : textColor.withOpacity(0.3),
+                      tooltip: 'Previous Sheet',
+                      onPressed: state.currentPage > 1
+                          ? () => controller.setPage(state.currentPage - 1)
+                          : null,
+                    ),
+                    Text(
+                      '${state.currentPage}/$pageCount',
+                      style: TextStyle(
+                        fontSize: isOutdoor ? 12 : 11,
+                        fontWeight: FontWeight.bold,
+                        color: textColor,
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.chevron_right_rounded, size: iconSize - 2),
+                      color: state.currentPage < pageCount ? textColor : textColor.withOpacity(0.3),
+                      tooltip: 'Next Sheet',
+                      onPressed: state.currentPage < pageCount
+                          ? () => controller.setPage(state.currentPage + 1)
+                          : null,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+
+                  // Zoom Controls (-  %  +)
+                  if (onZoomOut != null)
+                    IconButton(
+                      icon: Icon(Icons.remove_rounded, size: iconSize - 4),
+                      color: textColor,
+                      tooltip: 'Zoom Out',
+                      onPressed: onZoomOut,
+                    ),
                   InkWell(
                     onTap: onResetZoom,
                     borderRadius: BorderRadius.circular(6),
@@ -451,16 +561,53 @@ class MarkupBottomToolbar extends ConsumerWidget {
                         borderRadius: BorderRadius.circular(6),
                         border: Border.all(color: outlineColor, width: isOutdoor ? 1.5 : 1.0),
                       ),
-                      child: Text(
-                        '$zoomPct%',
-                        style: TextStyle(
-                          fontSize: isOutdoor ? 12 : 11,
-                          fontWeight: FontWeight.bold,
-                          color: primaryColor,
+                      child: Center(
+                        child: Text(
+                          '$zoomPct%',
+                          style: TextStyle(
+                            fontSize: isOutdoor ? 12 : 11,
+                            fontWeight: FontWeight.bold,
+                            color: primaryColor,
+                          ),
                         ),
                       ),
                     ),
                   ),
+                  if (onZoomIn != null)
+                    IconButton(
+                      icon: Icon(Icons.add_rounded, size: iconSize - 4),
+                      color: textColor,
+                      tooltip: 'Zoom In',
+                      onPressed: onZoomIn,
+                    ),
+                  if (onRotateCanvas != null)
+                    Tooltip(
+                      message: 'Rotate Sheet 90° (${state.canvasQuarterTurns * 90}°)',
+                      child: IconButton(
+                        icon: Icon(
+                          Icons.rotate_right_rounded,
+                          size: iconSize - 2,
+                          color: state.canvasQuarterTurns != 0 ? primaryColor : textColor,
+                        ),
+                        onPressed: onRotateCanvas,
+                      ),
+                    ),
+                  if (onToggleFullscreen != null) ...[
+                    const SizedBox(width: 2),
+                    Tooltip(
+                      message: state.isFullscreen ? 'Exit Full Canvas' : 'Full Canvas Mode',
+                      child: IconButton(
+                        icon: Icon(
+                          state.isFullscreen
+                              ? Icons.fullscreen_exit_rounded
+                              : Icons.fullscreen_rounded,
+                          size: iconSize - 2,
+                          color: state.isFullscreen ? primaryColor : textColor,
+                        ),
+                        onPressed: onToggleFullscreen,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ],

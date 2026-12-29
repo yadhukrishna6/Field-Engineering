@@ -39,6 +39,7 @@ class SyncQueueItem {
   final String payloadJson;
   final DateTime timestamp;
   final int retryCount;
+  final String idempotencyKey;
 
   const SyncQueueItem({
     required this.id,
@@ -48,7 +49,33 @@ class SyncQueueItem {
     required this.payloadJson,
     required this.timestamp,
     this.retryCount = 0,
-  });
+    String? idempotencyKey,
+  }) : idempotencyKey = idempotencyKey ?? id;
+
+  /// Capped exponential backoff delay for reliable desert-connectivity retries.
+  /// Sequence: 2s, 4s, 8s, 16s, 32s, 64s, 128s, capped at 300s (5 minutes).
+  static Duration computeBackoffDelay(int retryCount) {
+    final safeRetries = retryCount.clamp(0, 8);
+    final seconds = (2 * (1 << safeRetries)).clamp(2, 300);
+    return Duration(seconds: seconds);
+  }
+
+  bool canRetryNow(DateTime now) {
+    return now.difference(timestamp) >= computeBackoffDelay(retryCount);
+  }
+
+  SyncQueueItem incrementRetry() {
+    return SyncQueueItem(
+      id: id,
+      entityType: entityType,
+      entityId: entityId,
+      action: action,
+      payloadJson: payloadJson,
+      timestamp: DateTime.now(),
+      retryCount: retryCount + 1,
+      idempotencyKey: idempotencyKey,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -58,11 +85,13 @@ class SyncQueueItem {
     'payloadJson': payloadJson,
     'timestamp': timestamp.toIso8601String(),
     'retryCount': retryCount,
+    'idempotencyKey': idempotencyKey,
   };
 
   factory SyncQueueItem.fromJson(Map<String, dynamic> json) {
+    final id = json['id'] as String;
     return SyncQueueItem(
-      id: json['id'] as String,
+      id: id,
       entityType: SyncEntityType.fromCode(json['entityType'] as String? ?? 'pageMarkup'),
       entityId: json['entityId'] as String,
       action: SyncQueueAction.fromCode(json['action'] as String? ?? 'update'),
@@ -71,6 +100,7 @@ class SyncQueueItem {
           ? DateTime.tryParse(json['timestamp'] as String) ?? DateTime.now()
           : DateTime.now(),
       retryCount: (json['retryCount'] as num?)?.toInt() ?? 0,
+      idempotencyKey: json['idempotencyKey'] as String? ?? id,
     );
   }
 }

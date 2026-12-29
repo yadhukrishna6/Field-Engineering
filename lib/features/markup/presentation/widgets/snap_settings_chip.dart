@@ -5,20 +5,35 @@ import '../../domain/models/snap_config.dart';
 class SnapSettingsChip extends StatelessWidget {
   final SnapConfig snapConfig;
   final ValueChanged<SnapConfig> onConfigChanged;
+  final bool isOutdoor;
+  final bool? isDarkOverride;
 
   const SnapSettingsChip({
     super.key,
     required this.snapConfig,
     required this.onConfigChanged,
+    this.isOutdoor = false,
+    this.isDarkOverride,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final textColor = isDark ? AppColors.darkText : AppColors.lightText;
-    final outlineColor = isDark ? AppColors.darkOutline : AppColors.lightOutline;
-    final primaryColor = isDark ? AppColors.darkPrimary : AppColors.lightPrimary;
+    final isDark = isDarkOverride ?? (Theme.of(context).brightness == Brightness.dark);
+    final surfaceColor = isOutdoor
+        ? AppColors.outdoorSurface
+        : (isDark ? AppColors.darkSurface : AppColors.lightSurface);
+    final textColor = isOutdoor
+        ? AppColors.outdoorText
+        : (isDark ? AppColors.darkText : AppColors.lightText);
+    final secondaryTextColor = isOutdoor
+        ? AppColors.outdoorSecondaryText
+        : (isDark ? AppColors.darkSecondaryText : AppColors.lightSecondaryText);
+    final outlineColor = isOutdoor
+        ? AppColors.outdoorOutline
+        : (isDark ? AppColors.darkOutline : AppColors.lightOutline);
+    final primaryColor = isOutdoor
+        ? AppColors.outdoorPrimary
+        : (isDark ? AppColors.darkPrimary : AppColors.lightPrimary);
 
     final axisLabel = snapConfig.axisSet == SnapAxisSet.isometric ? '30° axis' : '0°/90° axis';
     final chipText = snapConfig.isEnabled ? 'Smart snap on, $axisLabel' : 'Smart snap off';
@@ -109,7 +124,7 @@ class SnapSettingsChip extends StatelessWidget {
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
               color: snapConfig.isEnabled ? primaryColor : outlineColor,
-              width: 1.2,
+              width: isOutdoor ? 1.6 : 1.2,
             ),
             boxShadow: const [
               BoxShadow(color: Colors.black12, blurRadius: 6, offset: Offset(0, 2)),
@@ -120,16 +135,16 @@ class SnapSettingsChip extends StatelessWidget {
             children: [
               Icon(
                 snapConfig.isEnabled ? Icons.auto_awesome_rounded : Icons.auto_awesome_outlined,
-                size: 14,
-                color: snapConfig.isEnabled ? primaryColor : AppColors.lightSecondaryText,
+                size: isOutdoor ? 16 : 14,
+                color: snapConfig.isEnabled ? primaryColor : secondaryTextColor,
               ),
               const SizedBox(width: 6),
               Text(
                 chipText,
                 style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: snapConfig.isEnabled ? textColor : AppColors.lightSecondaryText,
+                  fontSize: isOutdoor ? 12 : 11,
+                  fontWeight: FontWeight.w700,
+                  color: snapConfig.isEnabled ? textColor : secondaryTextColor,
                 ),
               ),
               const SizedBox(width: 4),

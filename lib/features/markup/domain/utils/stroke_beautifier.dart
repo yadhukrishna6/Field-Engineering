@@ -65,6 +65,13 @@ class StrokeBeautifier {
           return _fitCloud(smoothed, rawPoints, snapConfig);
         case AnnotationType.circle:
           return _fitCircle(smoothed, rawPoints);
+        case AnnotationType.ellipse:
+          final rect = _fitRectangle(smoothed, rawPoints, snapConfig);
+          return BeautifiedResult(
+            type: AnnotationType.ellipse,
+            points: rect.points,
+            didSnap: false,
+          );
         default:
           break;
       }

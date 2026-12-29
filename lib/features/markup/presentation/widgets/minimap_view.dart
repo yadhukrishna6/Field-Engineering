@@ -6,19 +6,28 @@ class MinimapView extends StatelessWidget {
   final TransformationController transformationController;
   final DrawingFile drawing;
   final VoidCallback onResetZoom;
+  final bool isOutdoor;
+  final bool? isDarkOverride;
 
   const MinimapView({
     super.key,
     required this.transformationController,
     required this.drawing,
     required this.onResetZoom,
+    this.isOutdoor = false,
+    this.isDarkOverride,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final outlineColor = isDark ? AppColors.darkOutline : AppColors.lightOutline;
+    final isDark = isDarkOverride ?? (Theme.of(context).brightness == Brightness.dark);
+    final surfaceColor = isOutdoor
+        ? AppColors.outdoorSurface
+        : (isDark ? AppColors.darkSurface : AppColors.lightSurface);
+    final outlineColor = isOutdoor
+        ? AppColors.outdoorOutline
+        : (isDark ? AppColors.darkOutline : AppColors.lightOutline);
+    final viewportColor = isOutdoor ? AppColors.outdoorPrimary : const Color(0xFF185FA5);
 
     const minimapWidth = 110.0;
     const minimapHeight = 78.0;
@@ -54,7 +63,7 @@ class MinimapView extends StatelessWidget {
             decoration: BoxDecoration(
               color: surfaceColor.withOpacity(0.92),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: outlineColor, width: 1.0),
+              border: Border.all(color: outlineColor, width: isOutdoor ? 1.5 : 1.0),
               boxShadow: const [
                 BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 3)),
               ],
@@ -78,8 +87,8 @@ class MinimapView extends StatelessWidget {
                   height: vpHeight,
                   child: Container(
                     decoration: BoxDecoration(
-                      color: const Color(0xFF185FA5).withOpacity(0.25),
-                      border: Border.all(color: const Color(0xFF185FA5), width: 1.5),
+                      color: viewportColor.withOpacity(0.25),
+                      border: Border.all(color: viewportColor, width: 1.5),
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),

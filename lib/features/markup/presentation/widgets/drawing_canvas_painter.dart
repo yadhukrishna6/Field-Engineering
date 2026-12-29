@@ -12,6 +12,7 @@ class DrawingCanvasPainter extends CustomPainter {
   final Map<MarkupLayer, bool> layerVisibility;
   final String? selectedAnnotationId;
   final List<Point2D> activeStrokePoints;
+  final List<double> activeStrokePressures;
   final Color activeColor;
   final double activeStrokeWidth;
   final AnnotationType activeToolType;
@@ -19,12 +20,17 @@ class DrawingCanvasPainter extends CustomPainter {
   final Size canvasSize;
   final DrawingTextToken? searchHighlightToken;
   final bool Function(String?)? isAuthorVisible;
+  final bool usePressureForActiveStroke;
+  final double Function(double)? pressureCurveTransform;
+  final Point2D? pendingAnchorPoint;
+  final String? pendingAnchorLabel;
 
   DrawingCanvasPainter({
     required this.annotations,
     this.layerVisibility = const {},
     this.selectedAnnotationId,
     required this.activeStrokePoints,
+    this.activeStrokePressures = const [],
     required this.activeColor,
     required this.activeStrokeWidth,
     this.activeToolType = AnnotationType.stroke,
@@ -32,6 +38,10 @@ class DrawingCanvasPainter extends CustomPainter {
     required this.canvasSize,
     this.searchHighlightToken,
     this.isAuthorVisible,
+    this.usePressureForActiveStroke = false,
+    this.pressureCurveTransform,
+    this.pendingAnchorPoint,
+    this.pendingAnchorLabel,
   });
 
   @override
@@ -59,6 +69,33 @@ class DrawingCanvasPainter extends CustomPainter {
     if (activeStrokePoints.isNotEmpty) {
       _paintActiveStroke(canvas, size);
     }
+
+    // 5. Render pending two-point anchor marker (Calibration / Measure Point A)
+    if (pendingAnchorPoint != null) {
+      final pt = pendingAnchorPoint!.toOffset(size);
+      final markerPaint = Paint()
+        ..color = const Color(0xFF08605B)
+        ..strokeWidth = 2.0
+        ..style = PaintingStyle.stroke;
+      canvas.drawCircle(pt, 9, markerPaint);
+      canvas.drawLine(Offset(pt.dx - 14, pt.dy), Offset(pt.dx + 14, pt.dy), markerPaint);
+      canvas.drawLine(Offset(pt.dx, pt.dy - 14), Offset(pt.dx, pt.dy + 14), markerPaint);
+      if (pendingAnchorLabel != null && pendingAnchorLabel!.isNotEmpty) {
+        final tp = TextPainter(
+          text: TextSpan(
+            text: pendingAnchorLabel!,
+            style: const TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+              backgroundColor: Color(0xFF08605B),
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, Offset(pt.dx + 12, pt.dy - 18));
+      }
+    }
   }
 
   void _paintAnnotation(Canvas canvas, Size size, AnnotationItem ann, {required bool isSelected}) {
@@ -83,6 +120,9 @@ class DrawingCanvasPainter extends CustomPainter {
         break;
       case AnnotationType.circle:
         _paintCircle(canvas, size, ann);
+        break;
+      case AnnotationType.ellipse:
+        _paintEllipse(canvas, size, ann);
         break;
       case AnnotationType.text:
         _paintText(canvas, size, ann, isSelected: isSelected);
@@ -127,12 +167,31 @@ class DrawingCanvasPainter extends CustomPainter {
   }
 
   void _paintActiveStroke(Canvas canvas, Size size) {
+    final isHighlighter = activeToolType == AnnotationType.highlighter;
+    final drawColor = isHighlighter ? activeColor.withOpacity(0.35) : activeColor;
+
+    if (usePressureForActiveStroke &&
+        !isHighlighter &&
+        activeStrokePressures.length == activeStrokePoints.length &&
+        activeStrokePoints.length >= 2) {
+      final transformed = pressureCurveTransform != null
+          ? activeStrokePressures.map(pressureCurveTransform!).toList()
+          : activeStrokePressures;
+      _paintVariableWidthStroke(
+        canvas,
+        size,
+        activeStrokePoints,
+        transformed,
+        drawColor,
+        activeStrokeWidth,
+      );
+      return;
+    }
+
     final path = StrokeSmoother.createSmoothPath(activeStrokePoints, size);
 
     final paint = Paint()
-      ..color = activeToolType == AnnotationType.highlighter
-          ? activeColor.withOpacity(0.35)
-          : activeColor
+      ..color = drawColor
       ..strokeWidth = activeStrokeWidth
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
@@ -144,18 +203,59 @@ class DrawingCanvasPainter extends CustomPainter {
   void _paintFreehandStroke(Canvas canvas, Size size, AnnotationItem ann) {
     if (ann.points.isEmpty) return;
 
+    final isHighlighter = ann.type == AnnotationType.highlighter;
+    final drawColor = isHighlighter ? ann.color.withOpacity(0.35) : ann.color;
+
+    if (!isHighlighter &&
+        ann.pointPressures != null &&
+        ann.pointPressures!.length == ann.points.length &&
+        ann.points.length >= 2) {
+      _paintVariableWidthStroke(
+        canvas,
+        size,
+        ann.points,
+        ann.pointPressures!,
+        drawColor,
+        ann.strokeWidth,
+      );
+      return;
+    }
+
     final path = StrokeSmoother.createSmoothPath(ann.points, size);
 
     final paint = Paint()
-      ..color = ann.type == AnnotationType.highlighter
-          ? ann.color.withOpacity(0.35)
-          : ann.color
+      ..color = drawColor
       ..strokeWidth = ann.strokeWidth
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke;
 
     canvas.drawPath(path, paint);
+  }
+
+  /// Renders smooth pressure-sensitive segments using normalized pressures [0.0..1.0].
+  void _paintVariableWidthStroke(
+    Canvas canvas,
+    Size size,
+    List<Point2D> points,
+    List<double> pressures,
+    Color color,
+    double baseWidth,
+  ) {
+    final paint = Paint()
+      ..color = color
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+
+    for (int i = 0; i < points.length - 1; i++) {
+      final p1 = points[i].toOffset(size);
+      final p2 = points[i + 1].toOffset(size);
+      final avgPressure = ((pressures[i] + pressures[i + 1]) * 0.5).clamp(0.0, 1.0);
+      final factor = 0.45 + (avgPressure * 1.2);
+      paint.strokeWidth = (baseWidth * factor).clamp(0.8, 22.0);
+      canvas.drawLine(p1, p2, paint);
+    }
   }
 
   void _paintLineOrArrow(Canvas canvas, Size size, AnnotationItem ann) {
@@ -596,6 +696,15 @@ class DrawingCanvasPainter extends CustomPainter {
     final p2 = ann.points.last.toOffset(size);
 
     final rect = Rect.fromPoints(p1, p2);
+    if (ann.metadata?['filled'] == true) {
+      final fillOpacity = ((ann.metadata?['fillOpacity'] as num?)?.toDouble() ?? 0.14).clamp(0.05, 0.6);
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = ann.color.withOpacity(fillOpacity)
+          ..style = PaintingStyle.fill,
+      );
+    }
     final paint = Paint()
       ..color = ann.color
       ..strokeWidth = ann.strokeWidth
@@ -639,6 +748,15 @@ class DrawingCanvasPainter extends CustomPainter {
 
     cloudPath.close();
 
+    if (ann.metadata?['filled'] == true) {
+      final fillOpacity = ((ann.metadata?['fillOpacity'] as num?)?.toDouble() ?? 0.14).clamp(0.05, 0.6);
+      canvas.drawPath(
+        cloudPath,
+        Paint()
+          ..color = ann.color.withOpacity(fillOpacity)
+          ..style = PaintingStyle.fill,
+      );
+    }
     final paint = Paint()
       ..color = ann.color
       ..strokeWidth = ann.strokeWidth
@@ -659,12 +777,43 @@ class DrawingCanvasPainter extends CustomPainter {
       radius = (p2 - center).distance;
     }
 
+    if (ann.metadata?['filled'] == true) {
+      final fillOpacity = ((ann.metadata?['fillOpacity'] as num?)?.toDouble() ?? 0.14).clamp(0.05, 0.6);
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..color = ann.color.withOpacity(fillOpacity)
+          ..style = PaintingStyle.fill,
+      );
+    }
     final paint = Paint()
       ..color = ann.color
       ..strokeWidth = ann.strokeWidth
       ..style = PaintingStyle.stroke;
 
     canvas.drawCircle(center, radius, paint);
+  }
+
+  void _paintEllipse(Canvas canvas, Size size, AnnotationItem ann) {
+    if (ann.points.length < 2) return;
+    final p1 = ann.points.first.toOffset(size);
+    final p2 = ann.points.last.toOffset(size);
+    final rect = Rect.fromPoints(p1, p2);
+    if (ann.metadata?['filled'] == true) {
+      final fillOpacity = ((ann.metadata?['fillOpacity'] as num?)?.toDouble() ?? 0.14).clamp(0.05, 0.6);
+      canvas.drawOval(
+        rect,
+        Paint()
+          ..color = ann.color.withOpacity(fillOpacity)
+          ..style = PaintingStyle.fill,
+      );
+    }
+    final paint = Paint()
+      ..color = ann.color
+      ..strokeWidth = ann.strokeWidth
+      ..style = PaintingStyle.stroke;
+    canvas.drawOval(rect, paint);
   }
 
   void _paintText(Canvas canvas, Size size, AnnotationItem ann, {required bool isSelected}) {
@@ -925,6 +1074,22 @@ class DrawingCanvasPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant DrawingCanvasPainter oldDelegate) {
-    return true;
+    if (oldDelegate.annotations != annotations ||
+        oldDelegate.selectedAnnotationId != selectedAnnotationId ||
+        oldDelegate.activeStrokePoints != activeStrokePoints ||
+        oldDelegate.activeStrokePressures != activeStrokePressures ||
+        oldDelegate.activeColor != activeColor ||
+        oldDelegate.activeStrokeWidth != activeStrokeWidth ||
+        oldDelegate.activeToolType != activeToolType ||
+        oldDelegate.snapGuideLine != snapGuideLine ||
+        oldDelegate.canvasSize != canvasSize ||
+        oldDelegate.searchHighlightToken != searchHighlightToken ||
+        oldDelegate.layerVisibility != layerVisibility ||
+        oldDelegate.usePressureForActiveStroke != usePressureForActiveStroke ||
+        oldDelegate.pendingAnchorPoint != pendingAnchorPoint ||
+        oldDelegate.pendingAnchorLabel != pendingAnchorLabel) {
+      return true;
+    }
+    return false;
   }
 }

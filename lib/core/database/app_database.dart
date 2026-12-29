@@ -27,8 +27,9 @@ class AppDatabase {
 
     return await openDatabase(
       dbPath,
-      version: 1,
+      version: 3,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
   }
 
@@ -55,6 +56,77 @@ class AppDatabase {
         ${DatabaseTables.colVersion} INTEGER NOT NULL DEFAULT 1,
         ${DatabaseTables.colUpdatedAt} TEXT NOT NULL,
         PRIMARY KEY (${DatabaseTables.colDrawingId}, ${DatabaseTables.colPageNumber})
+      )
+    ''');
+
+    await _createV2Tables(db);
+    await _createV3Tables(db);
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await _createV2Tables(db);
+    }
+    if (oldVersion < 3) {
+      await _createV3Tables(db);
+    }
+  }
+
+  Future<void> _createV3Tables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DatabaseTables.projects} (
+        ${DatabaseTables.colId} TEXT PRIMARY KEY,
+        ${DatabaseTables.colPayload} TEXT NOT NULL,
+        ${DatabaseTables.colUpdatedAt} TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DatabaseTables.fieldSessions} (
+        ${DatabaseTables.colId} TEXT PRIMARY KEY,
+        ${DatabaseTables.colPayload} TEXT NOT NULL,
+        ${DatabaseTables.colUpdatedAt} TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DatabaseTables.auditLogs} (
+        ${DatabaseTables.colId} TEXT PRIMARY KEY,
+        ${DatabaseTables.colDrawingId} TEXT NOT NULL,
+        ${DatabaseTables.colPayload} TEXT NOT NULL,
+        ${DatabaseTables.colCreatedAt} TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DatabaseTables.drawingRevisions} (
+        ${DatabaseTables.colId} TEXT PRIMARY KEY,
+        ${DatabaseTables.colDrawingId} TEXT NOT NULL,
+        ${DatabaseTables.colPayload} TEXT NOT NULL,
+        ${DatabaseTables.colCreatedAt} TEXT NOT NULL
+      )
+    ''');
+  }
+
+  Future<void> _createV2Tables(Database db) async {
+    // 3. Drawing Calibrations Table (per drawing & sheet)
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DatabaseTables.drawingCalibrations} (
+        ${DatabaseTables.colDrawingId} TEXT NOT NULL,
+        ${DatabaseTables.colPageNumber} INTEGER NOT NULL DEFAULT 1,
+        ${DatabaseTables.colPayload} TEXT NOT NULL,
+        ${DatabaseTables.colUpdatedAt} TEXT NOT NULL,
+        PRIMARY KEY (${DatabaseTables.colDrawingId}, ${DatabaseTables.colPageNumber})
+      )
+    ''');
+
+    // 4. Field Issues Table
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DatabaseTables.fieldIssues} (
+        ${DatabaseTables.colId} TEXT PRIMARY KEY,
+        ${DatabaseTables.colIssueNumber} TEXT NOT NULL,
+        ${DatabaseTables.colDrawingId} TEXT NOT NULL,
+        ${DatabaseTables.colStatus} TEXT NOT NULL,
+        ${DatabaseTables.colPriority} TEXT NOT NULL,
+        ${DatabaseTables.colPayload} TEXT NOT NULL,
+        ${DatabaseTables.colUpdatedAt} TEXT NOT NULL
       )
     ''');
   }

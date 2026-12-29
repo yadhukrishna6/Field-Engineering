@@ -16,6 +16,7 @@ class ExportShareHubSheet extends StatelessWidget {
   final MarkupRepository repository;
   final bool isOutdoor;
   final bool isDark;
+  final String? sessionReportMarkdown;
 
   const ExportShareHubSheet({
     super.key,
@@ -24,6 +25,7 @@ class ExportShareHubSheet extends StatelessWidget {
     required this.repository,
     required this.isOutdoor,
     required this.isDark,
+    this.sessionReportMarkdown,
   });
 
   static Future<void> show(
@@ -33,6 +35,7 @@ class ExportShareHubSheet extends StatelessWidget {
     required MarkupRepository repository,
     required bool isOutdoor,
     required bool isDark,
+    String? sessionReportMarkdown,
   }) {
     return showModalBottomSheet(
       context: context,
@@ -44,6 +47,7 @@ class ExportShareHubSheet extends StatelessWidget {
         repository: repository,
         isOutdoor: isOutdoor,
         isDark: isDark,
+        sessionReportMarkdown: sessionReportMarkdown,
       ),
     );
   }
@@ -217,7 +221,30 @@ class ExportShareHubSheet extends StatelessWidget {
             textColor: textColor,
             outlineColor: outlineColor,
           ),
-          const SizedBox(height: 12),
+          // Option 5: Field Session Report (when active session exists)
+          if (sessionReportMarkdown != null && sessionReportMarkdown!.isNotEmpty) ...[
+            _buildHubOption(
+              icon: Icons.assignment_outlined,
+              color: const Color(0xFF08605B),
+              title: 'Copy Field Session Report',
+              subtitle: 'Includes active session details, drawings touched, issues & notes',
+              onTap: () {
+                Navigator.of(context).pop();
+                Clipboard.setData(ClipboardData(text: sessionReportMarkdown!));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Field Session Report copied to clipboard!'),
+                    backgroundColor: Color(0xFF08605B),
+                  ),
+                );
+              },
+              textColor: textColor,
+              outlineColor: outlineColor,
+            ),
+            const SizedBox(height: 10),
+          ],
+
+          const SizedBox(height: 2),
             ],
           ),
         ),
